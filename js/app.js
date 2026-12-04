@@ -45,7 +45,7 @@
     pending: null,
     open: null, layers: [], hidden: {},
     vw: 0, vh: 0,      // size of what the viewer shows (image, or text when there is no image)
-    work: 'trace',     // 'trace' | 'text'
+    work: 'trace',     // 'trace' | 'text' | 'photo'
     traceResult: null, // last trace, restored when switching back from text
     text: { fit: null, free: true }
   };
@@ -1031,7 +1031,16 @@
     document.querySelectorAll('[data-work-tab]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-work-tab') === work); });
     document.querySelectorAll('[data-work]').forEach(function (el) { el.hidden = el.getAttribute('data-work') !== work; });
     try { localStorage.setItem('vectorious.work', work); } catch (_) { /* ignore */ }
+    document.body.setAttribute('data-mode', work);
     state.hidden = {};
+    if (window.VectoriousPhotoUI) {
+      if (work === 'photo') window.VectoriousPhotoUI.activate(); else window.VectoriousPhotoUI.deactivate();
+    }
+    if (work === 'photo') {
+      textJob++;
+      hideBusy();
+      return;
+    }
     if (work === 'text') {
       textJob++;
       renderText();
@@ -1117,7 +1126,7 @@
       saved = localStorage.getItem('vectorious.work');
       savedFont = (JSON.parse(localStorage.getItem('vectorious.text') || 'null') || {}).userFont;
     } catch (_) { /* ignore */ }
-    var start = function () { if (saved === 'text') setWork('text'); };
+    var start = function () { if (saved === 'text' || saved === 'photo') setWork(saved); };
     restoreTracedFonts().then(function () {
       if (savedFont && fontById(savedFont)) $('font').value = savedFont;
       refreshFontTools();
@@ -1175,7 +1184,11 @@
   window.addEventListener('paste', function (e) {
     var items = (e.clipboardData && e.clipboardData.items) || [];
     for (var i = 0; i < items.length; i++) {
-      if (items[i].type.indexOf('image/') === 0) { loadFile(items[i].getAsFile()); break; }
+      if (items[i].type.indexOf('image/') === 0) {
+        if (state.work === 'photo' && window.VectoriousPhotoUI) window.VectoriousPhotoUI.loadFile(items[i].getAsFile());
+        else loadFile(items[i].getAsFile());
+        break;
+      }
     }
   });
 
