@@ -4,20 +4,20 @@
 <!-- This section is this project's card on https://patmendus.com and is copied there daily.
      Keep it true of what's on main: one plain-text summary line (max 160 characters), then 1-6 short bullets.
      See CLAUDE.md ("Site summary"). -->
-Convert raster images (PNG, JPG, WebP, GIF, BMP) or typed text into detailed SVG vector graphics, entirely in the browser.
+Convert raster images or typed text into detailed SVG vector graphics, and straighten and color-correct photos of artwork, entirely in the browser.
 
 - Traces each color layer with a built-in Potrace implementation into smooth Bezier curves, with no AI and nothing uploaded.
 - Presets for photos, logos, small text and icons, line art and pixel art, with up to 128 colors.
 - Traces tiny, low-resolution text cleanly by upscaling it, dropping anti-aliasing blends and refining edges against the original pixels.
-- Turns typed text into vector outlines in 26 bundled fonts or your own, and finds the closest font to an image of text.
-- Builds a new font (.otf) from the lettering in an image, so custom lettering can be typed in its own style.
+- Turns typed text into vector outlines, finds the closest font to an image of lettering, and builds a new font (.otf) from it.
 - Splits the result into layers by color, shape, size or similar objects, and downloads any layer as an SVG.
+- Straightens a photo of framed art from four clicked corners and corrects its color from a chart in the shot, saved as a full-resolution JPEG.
 <!-- site-summary:end -->
 
 <!-- site-screenshot: docs/screenshot.jpg -->
 ![Screenshot of Vectorious](docs/screenshot.jpg)
 
-Convert raster images (PNG, JPG, WebP, GIF, BMP) into detailed SVG vector graphics, entirely in the browser.
+Convert raster images (PNG, JPG, WebP, GIF, BMP) into detailed SVG vector graphics, entirely in the browser. It also straightens and color-corrects photos of framed artwork (see [Photo of art](#photo-of-art)).
 
 - **No AI.** Conversion uses classic, deterministic algorithms only.
 - **Nothing is uploaded.** Images are processed locally in a Web Worker.
@@ -70,6 +70,21 @@ The **Text to vector** tab turns typed text into SVG outlines. Glyphs come strai
 
 Bundled fonts (OFL or Apache licensed, from Google Fonts) are listed with their licenses in [fonts/README.md](fonts/README.md). They load only when used.
 
+## Photo of art
+
+The **Photo of art** tab turns a photo of framed artwork, taken at an angle with a color chart beside it, into a straight, color-accurate JPEG at the full resolution the photo holds.
+
+1. **Open the photo** straight from the camera. An uncropped photo matters: the lens centre is assumed to be the middle of the frame when the artwork's proportions are measured. HEIC opens in Safari; other browsers need a JPEG.
+2. **Click the artwork's four corners**, in any order: inside the frame to keep only the art, or the frame's outer corners to keep the frame. Corners can be dragged or nudged with the arrow keys (Shift for 10 px), and a magnifier shows the pixels under the pointer. *Turn* rotates the result in 90° steps; the edge marked *Top* becomes the top.
+3. **Click the four outer corners of the chart's block of patches** (the DGK DKC-Pro: white to black on top, then six primaries and six natural colors). The card can be any way up: all four ways are tried and the one that matches the chart best is kept (*Turn chart* overrides it). A dot of each patch's expected color is drawn on the photo so a mismatch is easy to spot. Alternatively, click one neutral gray or white spot (the gray back of the card) for white balance only.
+4. **Save JPEG.** The output is sized so no part of the artwork is sampled more coarsely than the photo shows it, with quality adjustable from 70 to 100%. If you enter the real size, it sets the proportions and the JPEG records the matching DPI.
+
+How it works, with classic algorithms only:
+
+- **Perspective**: a homography from the four corners (direct linear transform), and bicubic (Catmull-Rom) resampling of every output pixel. The true width-to-height ratio is recovered from the same corners and the focal length they imply (Zhang & He, *Whiteboard scanning and image enhancement*, 2007); photos taken nearly square-on fall back to the edge lengths.
+- **Color**: the middle half of each patch is measured (median, so glare and dust don't count) and compared with DGK's published Lab values, converted to sRGB with Bradford adaptation from D50 to D65. The correction is built in linear light in three steps: per-channel gains fitted on the gray patches (white balance and exposure), a monotone tone curve through the grayscale (the camera's contrast curve), and a 3×3 color matrix fitted by least squares over all patches, constrained so grays stay gray. Clipped patches are left out, and a step that doesn't improve the match is skipped. The average CIEDE2000 error before and after is shown with a swatch of each patch.
+- The full-resolution pixels live in a Web Worker. Browsers cap canvas size (iOS Safari at about 16.7 MP), so a photo past the cap is read at the largest size the browser allows, and the app says so.
+
 ## Layers
 
 The Layers panel splits the result into layers you can show, hide, and download one at a time (or download every visible layer together). Alt-click a layer's checkbox to show only that layer. Every SVG keeps its layers as `<g>` groups that Illustrator and Inkscape open as layers.
@@ -91,7 +106,7 @@ Any static file server works. Web Workers don't load from `file://`, so the app 
 
 ```sh
 python3 -m http.server 8000   # then open http://localhost:8000
-npm test                      # engine and text tests (Node 18+)
+npm test                      # engine, text and photo tests (Node 18+)
 ```
 
 Fonts are fetched from `fonts/`, so Text to vector also needs a server rather than `file://`.

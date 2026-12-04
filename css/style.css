@@ -245,3 +245,26 @@ body {
 .font-results li.on button { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .font-results small { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 .group h2.subhead { margin-top: 16px; }
+
+/* ---------- photo of art ---------- */
+.work-seg button { padding: 7px 4px; font-size: 13px; }
+body:not([data-mode="photo"]) .photo-wrap { display: none; }
+body[data-mode="photo"] .stage-wrap:not(.photo-wrap),
+body[data-mode="photo"] .layers-panel,
+body[data-mode="photo"] .top-actions { display: none; }
+.photo-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.photo-stage { background: #2a2a33; }
+.photo-stage.placing { cursor: crosshair; }
+.photo-stage.on-handle { cursor: move; }
+.note b { font-weight: 650; }
+.size-row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.size-row input, .size-row select {
+  min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--field); color: var(--ink); font: inherit;
+}
+.size-row input { flex: 1; width: 0; }
+.patches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 10px; }
+.patches small { grid-column: 1 / -1; font-size: 12px; }
+.patch { display: flex; flex-direction: column; border-radius: 5px; overflow: hidden; border: 1px solid rgba(127, 127, 127, .4); }
+.patch i { display: block; height: 16px; }
+.patch.unused { opacity: .35; }

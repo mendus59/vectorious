@@ -6,7 +6,7 @@
   <title>Vectorious – Image to SVG</title>
   <meta property="og:type" content="website">
   <meta property="og:title" content="Vectorious">
-  <meta property="og:description" content="Convert raster images (PNG, JPG, WebP, GIF, BMP) or typed text into detailed SVG vector graphics, entirely in the browser.">
+  <meta property="og:description" content="Convert raster images or typed text into detailed SVG vector graphics, and straighten and color-correct photos of artwork, entirely in the browser.">
   <meta property="og:url" content="https://patmendus.com/vectorious/">
   <meta property="og:image" content="https://patmendus.com/assets/screenshots/vectorious.jpg">
   <meta property="og:image:width" content="1280">
@@ -18,7 +18,7 @@
   <!-- Privacy-friendly visit counter (no cookies): https://www.goatcounter.com -->
   <script data-goatcounter="https://patmendus.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
-<body>
+<body data-mode="trace">
   <header class="topbar">
     <div class="brand">
       <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M7 9l9 15 9-15" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -38,6 +38,7 @@
         <div class="seg work-seg" role="tablist" aria-label="What to make">
           <button type="button" data-work-tab="trace" class="on">Trace an image</button>
           <button type="button" data-work-tab="text">Text to vector</button>
+          <button type="button" data-work-tab="photo">Photo of art</button>
         </div>
       </section>
 
@@ -104,6 +105,71 @@
         </label>
         <button type="button" class="btn wide" id="downloadFont" hidden>Download font (.otf)</button>
         <label class="check" hidden><input type="checkbox" id="textCrop"> Size the SVG to the text, not the image</label>
+      </section>
+      <section class="group" data-work="photo" hidden>
+        <h2>Photo of framed art</h2>
+        <p class="muted note">Straighten and color-correct a photo of flat artwork taken next to a color chart. Everything stays on this device.</p>
+        <label class="btn wide" for="photoFile">Open photo…</label>
+        <small class="muted field-note">JPG, PNG or WebP at full size, straight from the camera (no crop), so the perspective can be measured. Safari also opens HEIC.</small>
+      </section>
+
+      <section class="group" data-work="photo" hidden>
+        <h2>1. Artwork corners</h2>
+        <p class="note" id="artNote">Open a photo, then click the four corners of the artwork. Click inside the frame to keep only the art, or on the frame's outer corners to keep the frame.</p>
+        <div class="row-btns">
+          <button type="button" class="btn small" id="artRedo" disabled>Redo corners</button>
+          <button type="button" class="btn small" id="rotLeft" disabled title="Turn the result left">↺ Turn</button>
+          <button type="button" class="btn small" id="rotRight" disabled title="Turn the result right">↻ Turn</button>
+        </div>
+      </section>
+
+      <section class="group" data-work="photo" hidden>
+        <h2>2. Color</h2>
+        <label class="field">
+          <span>Color reference</span>
+          <select id="chartType">
+            <option value="dkcpro">DGK DKC-Pro chart (18 patches)</option>
+            <option value="spot">A gray or white spot I click</option>
+            <option value="none">No color correction</option>
+          </select>
+        </label>
+        <label class="field" id="corrModeField">
+          <span>Correction</span>
+          <select id="corrMode">
+            <option value="full">Full color (white balance, tone and color)</option>
+            <option value="tone">White balance and tone</option>
+            <option value="wb">White balance only</option>
+          </select>
+        </label>
+        <p class="note" id="chartNote"></p>
+        <div class="row-btns">
+          <button type="button" class="btn small" id="chartRedo" disabled>Redo chart</button>
+          <button type="button" class="btn small" id="chartTurn" disabled title="Use if the patches are matched to the wrong colors">Turn chart</button>
+        </div>
+        <div class="patches" id="patches"></div>
+      </section>
+
+      <section class="group" data-work="photo" hidden>
+        <h2>3. Save</h2>
+        <label class="field">
+          <span>Proportions</span>
+          <select id="sizeMode">
+            <option value="auto">Measured from the photo</option>
+            <option value="manual">The artwork's real size</option>
+          </select>
+        </label>
+        <div class="size-row" id="sizeRow" hidden>
+          <input type="number" id="realW" min="0.1" step="any" placeholder="Width" aria-label="Width">
+          <span>×</span>
+          <input type="number" id="realH" min="0.1" step="any" placeholder="Height" aria-label="Height">
+          <select id="realUnit" aria-label="Unit"><option value="in">in</option><option value="cm">cm</option></select>
+        </div>
+        <p class="note muted" id="sizeNote"></p>
+        <label class="field range">
+          <span>JPEG quality <output for="jpegQuality"></output></span>
+          <input type="range" id="jpegQuality" min="0.7" max="1" step="0.01" value="0.95">
+        </label>
+        <button type="button" class="btn primary wide" id="savePhoto" disabled>Save JPEG</button>
       </section>
       <section class="group" data-work="trace">
         <label class="field">
@@ -255,6 +321,39 @@
       </footer>
     </section>
 
+    <section class="stage-wrap photo-wrap" aria-label="Photo of art">
+      <div class="viewbar">
+        <div class="seg" role="tablist" aria-label="View">
+          <button type="button" data-pview="photo" class="on">Photo</button>
+          <button type="button" data-pview="result" id="pviewResult" disabled>Result</button>
+        </div>
+        <div class="zoom">
+          <button type="button" class="icon" id="pZoomOut" aria-label="Zoom out">−</button>
+          <span id="pZoomLabel">100%</span>
+          <button type="button" class="icon" id="pZoomIn" aria-label="Zoom in">+</button>
+          <button type="button" class="btn small" id="pZoomFit">Fit</button>
+          <button type="button" class="btn small" id="pZoom1">1:1</button>
+        </div>
+      </div>
+      <div class="stage photo-stage" id="pStage" tabindex="0">
+        <canvas id="pCanvas"></canvas>
+        <div class="drop" id="pDrop">
+          <div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <p><strong>Drop a photo of framed art here</strong>, paste one, or <label for="photoFile" class="link">browse</label>.</p>
+            <p class="muted">Include the color chart in the shot, lit the same way as the art.</p>
+          </div>
+        </div>
+        <div class="busy" id="pBusy" hidden>
+          <div class="bar"><div id="pBusyBar"></div></div>
+          <span id="pBusyText">Working…</span>
+        </div>
+      </div>
+      <footer class="statusbar">
+        <div id="pStats" class="stats">Open a photo to begin.</div>
+      </footer>
+    </section>
+
     <aside class="panel layers-panel" id="layersPanel" aria-label="Layers">
       <section class="group" data-work="trace">
         <h2>Layers</h2>
@@ -290,9 +389,12 @@
   </main>
 
   <input type="file" id="file" accept="image/*" hidden>
+  <input type="file" id="photoFile" accept="image/*,.heic,.heif" hidden>
   <input type="file" id="fontFile" accept=".ttf,.otf,.woff,font/ttf,font/otf,font/woff" hidden>
   <script src="js/tracer.js"></script>
   <script src="js/text.js"></script>
+  <script src="js/photo.js"></script>
+  <script src="js/photo-ui.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

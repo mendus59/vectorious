@@ -24,6 +24,7 @@ jobs:
           node-version: 20
       - run: node test/tracer.test.js
       - run: node test/text.test.js
+      - run: node test/photo.test.js
 
   deploy:
     needs: test
