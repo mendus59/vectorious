@@ -268,3 +268,19 @@ body[data-mode="photo"] .top-actions { display: none; }
 .patch { display: flex; flex-direction: column; border-radius: 5px; overflow: hidden; border: 1px solid rgba(127, 127, 127, .4); }
 .patch i { display: block; height: 16px; }
 .patch.unused { opacity: .35; }
+
+/* ---------- lasso (Isolate) ---------- */
+.lasso-tools, .lasso-ops { display: flex; width: 100%; margin-bottom: 8px; }
+.lasso-tools button, .lasso-ops button { flex: 1; padding: 6px 4px; font-size: 13px; }
+.lasso-shade, .lasso-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.lasso-svg { overflow: visible; }
+.lasso-svg path, .lasso-svg polyline { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.lasso-svg .ants-bg { stroke: #fff; stroke-width: 1.5; }
+.lasso-svg .ants { stroke: #111; stroke-width: 1.5; stroke-dasharray: 5 4; animation: lasso-ants .6s linear infinite; }
+.lasso-svg .live { stroke: var(--accent); stroke-width: 2; }
+.lasso-svg .anchor { fill: #fff; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+@keyframes lasso-ants { to { stroke-dashoffset: -9; } }
+@media (prefers-reduced-motion: reduce) { .lasso-svg .ants { animation: none; } }
+.stage.lassoing { cursor: crosshair; }
+.stage.lassoing.panning { cursor: grabbing; }
+.canvas.pixelated .lasso-shade { image-rendering: pixelated; }
