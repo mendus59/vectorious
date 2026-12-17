@@ -168,14 +168,16 @@
     var url = URL.createObjectURL(file);
     var img = new Image();
     img.onload = function () {
+      lassoForget();
       setImage(img, url, (file.name || 'image').replace(/\.[^.]+$/, ''));
     };
     img.onerror = function () { URL.revokeObjectURL(url); toastStats('Could not decode that image.'); };
     img.src = url;
   }
 
-  function setImage(img, url, name) {
-    if (state.origUrl) URL.revokeObjectURL(state.origUrl);
+  // keepPrev: the previous image stays usable (lasso undo keeps it).
+  function setImage(img, url, name, keepPrev) {
+    if (state.origUrl && !keepPrev) URL.revokeObjectURL(state.origUrl);
     state.image = img;
     state.origUrl = url;
     state.name = name;
@@ -184,6 +186,7 @@
     state.text.anchor = null;
     state.w = img.naturalWidth;
     state.h = img.naturalHeight;
+    lassoReset();
     els.imgOriginal.src = url;
     els.imgVector.removeAttribute('src');
     setCanvasSize(state.w, state.h);
@@ -513,6 +516,7 @@
     els.canvas.style.transform = 'translate(' + state.tx + 'px,' + state.ty + 'px) scale(' + state.zoom + ')';
     els.canvas.classList.toggle('pixelated', state.zoom > 2);
     els.zoomLabel.textContent = Math.round(state.zoom * 100) + '%';
+    lassoRender();
     var v = state.view, r = els.stage.getBoundingClientRect();
     var orig = !!state.image && !(state.work === 'text' && state.text.free);
     if (!orig && (v === 'split' || v === 'original')) v = 'svg';
@@ -539,7 +543,8 @@
   // Pointer handling: drag divider, or pan.
   var drag = null;
   els.stage.addEventListener('pointerdown', function (e) {
-    if (els.canvas.hidden || e.button > 0) return;
+    if (lassoPointerDown(e)) return;
+    if (els.canvas.hidden || (e.button > 0 && e.button !== 1)) return;
     var r = els.stage.getBoundingClientRect();
     var onDivider = state.view === 'split' && Math.abs(e.clientX - r.left - r.width * state.split) < 14;
     drag = { mode: onDivider ? 'split' : 'pan', x: e.clientX, y: e.clientY, tx: state.tx, ty: state.ty };
@@ -547,6 +552,7 @@
     if (!onDivider) els.stage.classList.add('panning');
   });
   els.stage.addEventListener('pointermove', function (e) {
+    if (lassoPointerMove(e)) return;
     if (!drag) return;
     var r = els.stage.getBoundingClientRect();
     if (drag.mode === 'split') {
@@ -557,7 +563,7 @@
     }
     updateView();
   });
-  function endDrag() { drag = null; els.stage.classList.remove('panning'); }
+  function endDrag(e) { if (e && lassoPointerUp(e)) return; drag = null; els.stage.classList.remove('panning'); }
   els.stage.addEventListener('pointerup', endDrag);
   els.stage.addEventListener('pointercancel', endDrag);
   els.stage.addEventListener('wheel', function (e) {
@@ -567,7 +573,10 @@
     var factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0018));
     setZoom(state.zoom * factor, e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
-  els.stage.addEventListener('dblclick', function () { if (!els.canvas.hidden) fit(); });
+  els.stage.addEventListener('dblclick', function (e) {
+    if (lassoDoubleClick(e)) return;
+    if (!els.canvas.hidden) fit();
+  });
 
   function zoomBy(f) {
     var r = els.stage.getBoundingClientRect();
@@ -578,6 +587,357 @@
   els.zoomFit.onclick = fit;
   els.zoom1.onclick = function () { var r = els.stage.getBoundingClientRect(); setZoom(1, r.width / 2, r.height / 2); };
   window.addEventListener('resize', function () { updateView(); });
+
+  // ------------------------------------------------------------------
+  // Isolate: lasso selections, and removing what is not selected
+  // ------------------------------------------------------------------
+  // Selections are polygons in image pixels (js/lasso.js turns them into a
+  // mask). Removing makes the rest transparent and replaces the image, so the
+  // tracer, the text tools and PNG downloads all see the isolated image.
+  var LASSO_NOTES = {
+    pan: 'Pick a lasso and draw around what to keep. Everything outside it can then be removed and made transparent.',
+    free: 'Drag around what to keep; letting go closes the shape. Shift adds, Alt subtracts, Space-drag pans.',
+    poly: 'Click from corner to corner. Click the first point, double-click or press Enter to close. Backspace undoes a point.',
+    magnetic: 'Click on an edge, then move along it: the line snaps to the edge. Click to pin it, and click the first point, double-click or press Enter to close.'
+  };
+  var lasso = {
+    tool: 'pan', op: 'new', ops: [], drawing: null, history: [],
+    cost: null, costScale: 1, costW: 0, costH: 0, costImage: null,
+    space: false, raf: 0, prevView: null
+  };
+  var L = window.VectoriousLasso;
+
+  function lassoActive() { return state.work === 'trace' && !!state.image && lasso.tool !== 'pan'; }
+  function lassoPoint(e) {
+    var r = els.stage.getBoundingClientRect();
+    var x = (e.clientX - r.left - state.tx) / state.zoom, y = (e.clientY - r.top - state.ty) / state.zoom;
+    return [Math.max(0, Math.min(state.w, x)), Math.max(0, Math.min(state.h, y))];
+  }
+  function screenDist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]) * state.zoom; }
+  function lassoOpFor(e) {
+    if (e.shiftKey) return 'add';
+    if (e.altKey) return 'sub';
+    return lasso.op;
+  }
+
+  function setLassoTool(tool) {
+    if (lasso.drawing) lassoCancel();
+    var was = lasso.tool;
+    lasso.tool = tool;
+    document.querySelectorAll('[data-lasso-tool]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-lasso-tool') === tool); });
+    els.stage.classList.toggle('lassoing', tool !== 'pan');
+    $('lassoNote').textContent = LASSO_NOTES[tool];
+    // Draw on the original image, not on the trace.
+    if (tool !== 'pan' && was === 'pan' && state.view !== 'original') { lasso.prevView = state.view; setView('original'); }
+    if (tool === 'pan' && lasso.prevView && state.view === 'original') { setView(lasso.prevView); lasso.prevView = null; }
+    if (tool === 'magnetic') lassoEnsureCost();
+    lassoRender();
+  }
+  function setLassoOp(op) {
+    lasso.op = op;
+    document.querySelectorAll('[data-lasso-op]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-lasso-op') === op); });
+  }
+
+  // Edge cost map for the magnetic lasso, at up to ~1.5 MP.
+  function lassoEnsureCost() {
+    if (!state.image || lasso.costImage === state.image) return;
+    var s = Math.min(1, Math.sqrt(1.5e6 / (state.w * state.h)));
+    var cw = Math.max(1, Math.round(state.w * s)), ch = Math.max(1, Math.round(state.h * s));
+    var c = document.createElement('canvas');
+    c.width = cw; c.height = ch;
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(state.image, 0, 0, cw, ch);
+    lasso.cost = L.edgeCost(g.getImageData(0, 0, cw, ch).data, cw, ch);
+    lasso.costScale = cw / state.w; lasso.costW = cw; lasso.costH = ch; lasso.costImage = state.image;
+  }
+  function lassoWire(from, to) {
+    var s = lasso.costScale, a = [from[0] * s, from[1] * s], b = [to[0] * s, to[1] * s];
+    var area = (Math.abs(a[0] - b[0]) + 48) * (Math.abs(a[1] - b[1]) + 48);
+    if (area > 1.2e6) return [from, to]; // too far to search: a straight line until the pointer comes closer
+    var path = L.livewire(lasso.cost, lasso.costW, lasso.costH, a, b, 24);
+    var out = path.map(function (p) { return [(p[0] + 0.5) / s, (p[1] + 0.5) / s]; });
+    out[0] = from; out[out.length - 1] = to;
+    return out;
+  }
+
+  function lassoPointerDown(e) {
+    if (!lassoActive() || els.canvas.hidden) return false;
+    if (e.button !== 0 || lasso.space) return false;
+    var pt = lassoPoint(e), d = lasso.drawing;
+    e.preventDefault();
+    if (lasso.tool === 'magnetic') lassoEnsureCost();
+    els.stage.focus({ preventScroll: true });
+    if (lasso.tool === 'free') {
+      lasso.drawing = { tool: 'free', op: lassoOpFor(e), pts: [pt] };
+      els.stage.setPointerCapture(e.pointerId);
+    } else if (!d) {
+      lasso.drawing = { tool: lasso.tool, op: lassoOpFor(e), pts: [pt], anchors: [pt], live: null, cursor: pt };
+    } else if (d.pts.length > 2 && screenDist(pt, d.pts[0]) < 9) {
+      if (d.tool === 'magnetic') d.pts = d.pts.concat(lassoWire(d.pts[d.pts.length - 1], d.pts[0]).slice(1, -1));
+      lassoFinish();
+    } else if (d.tool === 'poly') {
+      if (screenDist(pt, d.pts[d.pts.length - 1]) > 1) d.pts.push(pt);
+    } else {
+      var seg = lassoWire(d.pts[d.pts.length - 1], pt);
+      d.pts = d.pts.concat(seg.slice(1));
+      d.anchors.push(pt); d.live = null;
+    }
+    lassoRender();
+    return true;
+  }
+  function lassoPointerMove(e) {
+    var d = lasso.drawing;
+    if (!d || !lassoActive()) return false;
+    var pt = lassoPoint(e);
+    if (d.tool === 'free') {
+      if (screenDist(pt, d.pts[d.pts.length - 1]) >= 1.5) d.pts.push(pt);
+    } else {
+      d.cursor = pt;
+      if (d.tool === 'magnetic' && !lasso.raf) {
+        lasso.raf = requestAnimationFrame(function () {
+          lasso.raf = 0;
+          var dd = lasso.drawing;
+          if (!dd || dd.tool !== 'magnetic') return;
+          dd.live = lassoWire(dd.pts[dd.pts.length - 1], dd.cursor);
+          // Pin the older half of a long live path, as Photoshop does, so it can't swing away.
+          if (dd.live.length > 160) {
+            var half = dd.live.slice(1, dd.live.length >> 1);
+            dd.pts = dd.pts.concat(half);
+            dd.anchors.push(half[half.length - 1]);
+            dd.live = dd.live.slice((dd.live.length >> 1) - 1);
+          }
+          lassoRender();
+        });
+      }
+    }
+    lassoRender();
+    return d.tool === 'free' || !drag;
+  }
+  function lassoPointerUp(e) {
+    var d = lasso.drawing;
+    if (!d || d.tool !== 'free') return false;
+    lassoFinish();
+    return true;
+  }
+  function lassoDoubleClick(e) {
+    if (!lassoActive()) return false;
+    if (lasso.drawing) lassoFinish();
+    return true;
+  }
+
+  function lassoCancel() {
+    lasso.drawing = null;
+    lassoRender();
+  }
+  function lassoFinish() {
+    var d = lasso.drawing;
+    lasso.drawing = null;
+    if (!d) return;
+    // Drop repeated points (a double-click adds two).
+    var pts = [];
+    d.pts.forEach(function (p) { if (!pts.length || screenDist(p, pts[pts.length - 1]) > 0.75) pts.push(p); });
+    if (d.tool !== 'poly') pts = L.simplify(pts, 0.35);
+    var area = 0;
+    for (var i = 0; i < pts.length; i++) { var a = pts[i], b = pts[(i + 1) % pts.length]; area += a[0] * b[1] - b[0] * a[1]; }
+    if (pts.length < 3 || Math.abs(area) / 2 * state.zoom * state.zoom < 16) { lassoRender(); return; }
+    var op = d.op;
+    if (op === 'new' || (op === 'add' && !lasso.ops.length)) lasso.ops = [{ op: 'new', pts: pts }];
+    else if (op === 'sub' && !lasso.ops.length) lasso.ops = [{ op: 'invert' }, { op: 'sub', pts: pts }]; // cut a hole in "everything"
+    else lasso.ops.push({ op: op, pts: pts });
+    lassoChanged();
+  }
+
+  function lassoChanged() {
+    lasso.shadeKey = null;
+    lassoRender();
+    lassoButtons();
+  }
+  function lassoButtons() {
+    var has = lasso.ops.length > 0;
+    $('lassoInvert').disabled = $('lassoClear').disabled = $('lassoApply').disabled = !has;
+    $('lassoUndo').disabled = !lasso.history.length;
+    $('lassoPng').disabled = !state.image;
+    $('lassoApply').textContent = has ? 'Remove everything not selected' : 'Select something to keep first';
+  }
+
+  // New image: drop the selection (undo history is kept; see lassoForget).
+  function lassoReset() {
+    if (!lasso) return;
+    lasso.ops = []; lasso.drawing = null; lasso.shadeKey = null;
+    lasso.cost = null; lasso.costImage = null;
+    lassoRender();
+    lassoButtons();
+  }
+  // A different file was opened: earlier versions can't be restored any more.
+  function lassoForget() {
+    lasso.history.forEach(function (h) { URL.revokeObjectURL(h.url); });
+    lasso.history = [];
+  }
+
+  function lassoRender() {
+    if (!lasso || !L) return;
+    var svg = $('lassoSvg'), shade = $('lassoShade');
+    var show = state.work === 'trace' && !!state.image && !els.canvas.hidden;
+    var svgHidden = !show || (!lasso.ops.length && !lasso.drawing);
+    svg.toggleAttribute('hidden', svgHidden); // an <svg> has no .hidden property
+    shade.hidden = !show || !lasso.ops.length;
+    if (!show) return;
+    // Shade what will be removed (a smaller mask is enough for the preview).
+    var feather = +$('lassoFeather').value;
+    var key = lasso.ops.length + ':' + feather + ':' + state.w + 'x' + state.h;
+    if (lasso.ops.length && lasso.shadeKey !== key) {
+      lasso.shadeKey = key;
+      var s = Math.min(1, Math.sqrt(1e6 / (state.w * state.h)));
+      var pw = Math.max(1, Math.round(state.w * s)), ph = Math.max(1, Math.round(state.h * s));
+      var mask = L.buildMask(lasso.ops, pw, ph, { scale: pw / state.w, feather: feather });
+      shade.width = pw; shade.height = ph;
+      var g = shade.getContext('2d'), img = g.createImageData(pw, ph), d = img.data;
+      for (var i = 0; i < mask.length; i++) { d[i * 4] = 20; d[i * 4 + 1] = 18; d[i * 4 + 2] = 32; d[i * 4 + 3] = Math.round((255 - mask[i]) * 0.62); }
+      g.putImageData(img, 0, 0);
+    }
+    if (svgHidden) return;
+    svg.setAttribute('viewBox', '0 0 ' + state.w + ' ' + state.h);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    var f = function (v) { return Math.round(v * 100) / 100; };
+    var toD = function (pts, close) {
+      return pts.map(function (p, k) { return (k ? 'L' : 'M') + f(p[0]) + ' ' + f(p[1]); }).join('') + (close ? 'Z' : '');
+    };
+    var html = '', dAll = '';
+    lasso.ops.forEach(function (op) { if (op.pts) dAll += toD(op.pts, true); });
+    if (dAll) html += '<path class="ants-bg" d="' + dAll + '"/><path class="ants" d="' + dAll + '"/>';
+    var dr = lasso.drawing;
+    if (dr) {
+      var pts = dr.pts.slice();
+      if (dr.tool === 'magnetic' && dr.live) pts = pts.concat(dr.live.slice(1));
+      else if (dr.tool === 'poly' && dr.cursor) pts.push(dr.cursor);
+      html += '<path class="ants-bg" d="' + toD(pts, dr.tool === 'free') + '"/><path class="live" d="' + toD(pts, dr.tool === 'free') + '"/>';
+      var r = 3.5 / state.zoom;
+      (dr.anchors || []).forEach(function (p, k) {
+        html += '<circle class="anchor" cx="' + f(p[0]) + '" cy="' + f(p[1]) + '" r="' + f(k ? r : r * 1.4) + '"/>';
+      });
+    }
+    svg.innerHTML = html;
+  }
+
+  // Full-resolution copy of the image with the selection applied (or as is).
+  function lassoCutCanvas() {
+    var w = state.w, h = state.h;
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(state.image, 0, 0);
+    if (!lasso.ops.length) return c;
+    var mask = L.buildMask(lasso.ops, w, h, { feather: +$('lassoFeather').value });
+    var img = g.getImageData(0, 0, w, h);
+    L.applyMask(img.data, mask);
+    g.putImageData(img, 0, 0);
+    if (!$('lassoCrop').checked) return c;
+    var b = L.maskBounds(mask, w, h);
+    if (!b) return null;
+    var cc = document.createElement('canvas');
+    cc.width = b.w; cc.height = b.h;
+    cc.getContext('2d').drawImage(c, -b.x, -b.y);
+    return cc;
+  }
+
+  function lassoApply() {
+    if (!state.image || !lasso.ops.length) return;
+    var c = lassoCutCanvas();
+    if (!c) { toastStats('Nothing is selected, so nothing would be left.'); return; }
+    showBusy('Removing', 0.5);
+    c.toBlob(function (blob) {
+      var url = URL.createObjectURL(blob), img = new Image();
+      img.onload = function () {
+        lasso.history.push({ img: state.image, url: state.origUrl, name: state.name });
+        setLassoTool('pan');
+        setImage(img, url, state.name, true);
+        if (state.view === 'original') setView('split');
+        lassoButtons();
+      };
+      img.onerror = function () { hideBusy(); URL.revokeObjectURL(url); toastStats('Could not make the cut-out image.'); };
+      img.src = url;
+    }, 'image/png');
+  }
+
+  function lassoUndo() {
+    var prev = lasso.history.pop();
+    if (!prev) return;
+    if (lasso.drawing) lassoCancel();
+    setImage(prev.img, prev.url, prev.name, false);
+    lassoButtons();
+  }
+
+  function lassoDownloadPng() {
+    if (!state.image) return;
+    var c = lassoCutCanvas();
+    if (!c) { toastStats('Nothing is selected, so nothing would be left.'); return; }
+    c.toBlob(function (blob) {
+      var url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = (state.name || 'image') + (lasso.ops.length || lasso.history.length ? '-cutout' : '') + '.png';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }, 'image/png');
+  }
+
+  function lassoKey(e) {
+    if (state.work !== 'trace' || !state.image) return;
+    var t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (typing) return;
+    var mod = e.ctrlKey || e.metaKey, d = lasso.drawing;
+    if (e.key === ' ' && lasso.tool !== 'pan' && !(t && t.tagName === 'BUTTON')) {
+      e.preventDefault();
+      if (!lasso.space) { lasso.space = true; els.stage.classList.remove('lassoing'); }
+      return;
+    }
+    if (d && e.key === 'Enter') { e.preventDefault(); lassoFinish(); return; }
+    if (d && e.key === 'Escape') { e.preventDefault(); lassoCancel(); return; }
+    if (d && (e.key === 'Backspace' || e.key === 'Delete') && d.tool !== 'free') {
+      e.preventDefault();
+      if (d.tool === 'poly') { d.pts.pop(); if (!d.pts.length) lasso.drawing = null; }
+      else {
+        // Back to the previous anchor.
+        d.anchors.pop();
+        if (!d.anchors.length) lasso.drawing = null;
+        else {
+          var last = d.anchors[d.anchors.length - 1], k = d.pts.length - 1;
+          while (k > 0 && (d.pts[k][0] !== last[0] || d.pts[k][1] !== last[1])) k--;
+          d.pts = d.pts.slice(0, k + 1);
+          d.live = null;
+        }
+      }
+      lassoRender();
+      return;
+    }
+    if (mod && !e.shiftKey && (e.key === 'd' || e.key === 'D') && lasso.ops.length) { e.preventDefault(); lasso.ops = []; lassoChanged(); return; }
+    if (mod && e.shiftKey && (e.key === 'i' || e.key === 'I') && lasso.ops.length) { e.preventDefault(); lasso.ops.push({ op: 'invert' }); lassoChanged(); return; }
+    if (mod && !e.shiftKey && (e.key === 'z' || e.key === 'Z') && !d && lasso.ops.length && lasso.tool !== 'pan') { e.preventDefault(); lasso.ops.pop(); lassoChanged(); }
+  }
+
+  function initLasso() {
+    if (!L) return;
+    document.querySelectorAll('[data-lasso-tool]').forEach(function (b) {
+      b.onclick = function () { setLassoTool(b.getAttribute('data-lasso-tool')); };
+    });
+    document.querySelectorAll('[data-lasso-op]').forEach(function (b) {
+      b.onclick = function () { setLassoOp(b.getAttribute('data-lasso-op')); };
+    });
+    $('lassoFeather').addEventListener('input', function () {
+      $('lassoFeather').parentNode.querySelector('output').textContent = $('lassoFeather').value + ' px';
+      lassoRender();
+    });
+    $('lassoFeather').parentNode.querySelector('output').textContent = $('lassoFeather').value + ' px';
+    $('lassoInvert').onclick = function () { lasso.ops.push({ op: 'invert' }); lassoChanged(); };
+    $('lassoClear').onclick = function () { lasso.ops = []; lassoChanged(); };
+    $('lassoApply').onclick = lassoApply;
+    $('lassoUndo').onclick = lassoUndo;
+    $('lassoPng').onclick = lassoDownloadPng;
+    window.addEventListener('keydown', lassoKey);
+    window.addEventListener('keyup', function (e) {
+      if (e.key === ' ' && lasso.space) { lasso.space = false; els.stage.classList.toggle('lassoing', lasso.tool !== 'pan'); }
+    });
+    window.addEventListener('blur', function () { lasso.space = false; });
+    lassoButtons();
+  }
 
   // ------------------------------------------------------------------
   // Text to vector: typed text + a font -> SVG outlines
@@ -1194,5 +1554,6 @@
 
   if (!loadSettings()) applyPreset('illustration');
   refreshControls();
+  initLasso();
   initText();
 })();

@@ -7,8 +7,8 @@
 Convert raster images or typed text into detailed SVG vector graphics, and straighten and color-correct photos of artwork, entirely in the browser.
 
 - Traces each color layer with a built-in Potrace implementation into smooth Bezier curves, with no AI and nothing uploaded.
-- Presets for photos, logos, small text and icons, line art and pixel art, with up to 128 colors.
-- Traces tiny, low-resolution text cleanly by upscaling it, dropping anti-aliasing blends and refining edges against the original pixels.
+- Cuts out part of an image with freehand, polygon or magnetic lasso tools and makes everything else transparent.
+- Presets for photos, logos, line art, pixel art and tiny low-resolution text, with up to 128 colors.
 - Turns typed text into vector outlines, finds the closest font to an image of lettering, and builds a new font (.otf) from it.
 - Splits the result into layers by color, shape, size or similar objects, and downloads any layer as an SVG.
 - Straightens a photo of framed art from four clicked corners and corrects its color from a chart in the shot, saved as a full-resolution JPEG.
@@ -85,6 +85,18 @@ How it works, with classic algorithms only:
 - **Color**: the middle half of each patch is measured (median, so glare and dust don't count) and compared with DGK's published Lab values, converted to sRGB with Bradford adaptation from D50 to D65. The correction is built in linear light in three steps: per-channel gains fitted on the gray patches (white balance and exposure), a monotone tone curve through the grayscale (the camera's contrast curve), and a 3×3 color matrix fitted by least squares over all patches, constrained so grays stay gray. Clipped patches are left out, and a step that doesn't improve the match is skipped. The average CIEDE2000 error before and after is shown with a swatch of each patch.
 - The full-resolution pixels live in a Web Worker. Browsers cap canvas size (iOS Safari at about 16.7 MP), so a photo past the cap is read at the largest size the browser allows, and the app says so.
 
+## Isolate (lasso)
+
+The **Isolate** section of the Trace tab cuts out part of an image, like the lasso tools in Photoshop, and makes everything outside the selection transparent. The tracer skips transparent pixels, so only what you kept is traced, and the cut-out can also be saved as a PNG.
+
+- **Lasso**: drag around what to keep; letting go closes the shape.
+- **Polygon**: click from corner to corner; click the first point, double-click or press Enter to close. Backspace takes back a point.
+- **Magnetic**: click on an edge and move along it; the line snaps to the strongest edge between the last pinned point and the pointer. Clicks pin points, and long stretches are pinned automatically.
+- **New / Add / Subtract**, or hold Shift to add and Alt to subtract. Subtracting with nothing selected cuts that area out of the whole image. **Invert** (Ctrl/Cmd+Shift+I) swaps kept and removed, **Deselect** is Ctrl/Cmd+D, and Ctrl/Cmd+Z takes back the last shape. Space-drag or the middle button pans while a lasso is picked, and Esc cancels a shape in progress.
+- **Feather** softens the cut edge, **Crop to what's kept** trims the result to the selection, and the area to be removed is shaded until you press **Remove everything not selected**. **Undo removal** brings the previous image back.
+
+How it works, with classic algorithms only: selections are polygons filled with the nonzero rule (so a freehand loop that crosses itself still fills) and anti-aliased with exact per-pixel coverage, then combined in order. Feathering is a three-pass box blur of the mask. The magnetic lasso is *intelligent scissors* (Mortensen & Barrett, 1995): a cost map that is cheap along strong edges (Sobel gradient magnitude, normalized to the image), and Dijkstra's shortest path from the last pinned point to the pointer.
+
 ## Layers
 
 The Layers panel splits the result into layers you can show, hide, and download one at a time (or download every visible layer together). Alt-click a layer's checkbox to show only that layer. Every SVG keeps its layers as `<g>` groups that Illustrator and Inkscape open as layers.
@@ -106,7 +118,7 @@ Any static file server works. Web Workers don't load from `file://`, so the app 
 
 ```sh
 python3 -m http.server 8000   # then open http://localhost:8000
-npm test                      # engine, text and photo tests (Node 18+)
+npm test                      # engine, lasso, text and photo tests (Node 18+)
 ```
 
 Fonts are fetched from `fonts/`, so Text to vector also needs a server rather than `file://`.

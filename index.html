@@ -188,6 +188,35 @@
       </section>
 
       <section class="group" data-work="trace">
+        <h2>Isolate</h2>
+        <div class="seg lasso-tools" role="radiogroup" aria-label="Lasso tool">
+          <button type="button" data-lasso-tool="pan" class="on" title="Move and zoom the view">Hand</button>
+          <button type="button" data-lasso-tool="free" title="Drag around what to keep">Lasso</button>
+          <button type="button" data-lasso-tool="poly" title="Click corner to corner">Polygon</button>
+          <button type="button" data-lasso-tool="magnetic" title="Click once, then follow an edge">Magnetic</button>
+        </div>
+        <div class="seg lasso-ops" role="radiogroup" aria-label="Selection mode">
+          <button type="button" data-lasso-op="new" class="on" title="Start a new selection">New</button>
+          <button type="button" data-lasso-op="add" title="Add to the selection (hold Shift)">Add</button>
+          <button type="button" data-lasso-op="sub" title="Subtract from the selection (hold Alt)">Subtract</button>
+        </div>
+        <p class="note muted" id="lassoNote">Pick a lasso and draw around what to keep. Everything outside it can then be removed and made transparent.</p>
+        <label class="field range">
+          <span>Feather <output for="lassoFeather"></output></span>
+          <input type="range" id="lassoFeather" min="0" max="40" step="1" value="0">
+          <small>Softens the cut edge over this many pixels.</small>
+        </label>
+        <label class="check"><input type="checkbox" id="lassoCrop"> Crop to what's kept</label>
+        <div class="row-btns">
+          <button type="button" class="btn small" id="lassoInvert" disabled>Invert</button>
+          <button type="button" class="btn small" id="lassoClear" disabled>Deselect</button>
+          <button type="button" class="btn small" id="lassoUndo" disabled>Undo removal</button>
+        </div>
+        <button type="button" class="btn primary wide" id="lassoApply" disabled>Remove everything not selected</button>
+        <button type="button" class="btn wide" id="lassoPng" disabled>Download image (PNG)</button>
+      </section>
+
+      <section class="group" data-work="trace">
         <h2>Color</h2>
         <label class="field">
           <span>Mode</span>
@@ -306,6 +335,8 @@
         <div class="canvas" id="canvas" hidden>
           <img id="imgOriginal" alt="Original image" draggable="false">
           <img id="imgVector" alt="Vectorized result" draggable="false">
+          <canvas id="lassoShade" class="lasso-shade" hidden></canvas>
+          <svg id="lassoSvg" class="lasso-svg" hidden aria-hidden="true"></svg>
         </div>
         <div class="divider" id="divider" hidden><span></span></div>
         <div class="busy" id="busy" hidden>
@@ -393,6 +424,7 @@
   <input type="file" id="fontFile" accept=".ttf,.otf,.woff,font/ttf,font/otf,font/woff" hidden>
   <script src="js/tracer.js"></script>
   <script src="js/text.js"></script>
+  <script src="js/lasso.js"></script>
   <script src="js/photo.js"></script>
   <script src="js/photo-ui.js"></script>
   <script src="js/app.js"></script>
